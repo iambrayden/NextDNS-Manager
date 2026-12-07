@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { nd, qs, type Device, type Envelope } from "../api";
-import { BarList, QueriesChart, type SeriesPoint } from "../components/charts";
+import { BarList, DonutChart, QueriesChart, type SeriesPoint } from "../components/charts";
 import { Card, ErrorBox, Loading, PageHeader, Segmented, formatNumber, formatPercent } from "../components/ui";
 import { useApp, useAsync } from "../state";
 
@@ -96,6 +96,8 @@ export default function Overview() {
   };
 
   const d = data.data;
+  const slices = (rows: Named[] | undefined, label: (r: Named) => string, key: (r: Named) => string) =>
+    [...(rows ?? [])].sort((a, b) => b.queries - a.queries).map((r) => ({ key: key(r), label: label(r), value: r.queries }));
   const simple = (rows: Named[] | undefined, label: (r: Named) => string, key: (r: Named) => string) =>
     (rows ?? []).map((r) => ({ key: key(r), label: label(r), value: r.queries }));
 
@@ -146,6 +148,42 @@ export default function Overview() {
             <QueriesChart data={series} />
           </Card>
 
+          <div className="grid-3">
+            <Card title="Query status">
+              <DonutChart
+                items={[
+                  { key: "default", label: "Resolved", value: totals.total - totals.blocked - totals.allowed, color: "var(--series-1)" },
+                  { key: "blocked", label: "Blocked", value: totals.blocked, color: "var(--series-2)" },
+                  { key: "allowed", label: "Allowed by allowlist", value: totals.allowed, color: "var(--cat-3)" },
+                ]}
+              />
+            </Card>
+            <Card title="Devices">
+              <DonutChart items={(devices.data ?? []).map((dv) => ({ key: dv.id, label: deviceName(dv), value: dv.queries }))} />
+            </Card>
+            <Card title="Protocols">
+              <DonutChart items={slices(d?.protocols.data, (r) => r.protocol as string, (r) => r.protocol as string)} />
+            </Card>
+            <Card title="Query types">
+              <DonutChart items={slices(d?.types.data, (r) => (r.name as string) ?? String(r.type), (r) => String(r.type))} />
+            </Card>
+            <Card title="Big tech companies" subtitle="Google, Apple, Facebook, Amazon, Microsoft">
+              <DonutChart
+                items={slices(
+                  d?.gafam.data,
+                  (r) => {
+                    const c = r.company as string;
+                    return !c || c === "others" ? "Everyone else" : c.charAt(0).toUpperCase() + c.slice(1);
+                  },
+                  (r) => String(r.company),
+                )}
+              />
+            </Card>
+            <Card title="Traffic destinations" subtitle="Top countries">
+              <DonutChart items={slices(d?.countries.data, (r) => countryName(r.code as string), (r) => r.code as string)} />
+            </Card>
+          </div>
+
           <div className="grid-2">
             <Card title="Top domains">
               <BarList
@@ -190,31 +228,6 @@ export default function Overview() {
                   sub: [dv.model, dv.localIp].filter(Boolean).join(" · "),
                   value: dv.queries,
                 }))}
-              />
-            </Card>
-            <Card title="Query types">
-              <BarList total={totals.total} items={simple(d?.types.data, (r) => (r.name as string) ?? String(r.type), (r) => String(r.type))} />
-            </Card>
-            <Card title="Protocols">
-              <BarList total={totals.total} items={simple(d?.protocols.data, (r) => r.protocol as string, (r) => r.protocol as string)} />
-            </Card>
-            <Card title="Traffic destinations">
-              <BarList
-                total={totals.total}
-                items={simple(d?.countries.data, (r) => countryName(r.code as string), (r) => r.code as string)}
-              />
-            </Card>
-            <Card title="Big tech companies" subtitle="Queries to Google, Apple, Facebook, Amazon and Microsoft">
-              <BarList
-                total={totals.total}
-                items={simple(
-                  d?.gafam.data,
-                  (r) => {
-                    const c = r.company as string;
-                    return c ? c.charAt(0).toUpperCase() + c.slice(1) : "Other";
-                  },
-                  (r) => String(r.company),
-                )}
               />
             </Card>
             <Card title="Encryption">

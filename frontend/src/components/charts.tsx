@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useState, type ReactNode } from "react";
+import { CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { compactNumber, formatNumber, formatPercent } from "./ui";
 
 export interface BarItem {
@@ -102,6 +102,99 @@ export function QueriesChart({ data }: { data: SeriesPoint[] }) {
           <Line type="monotone" dataKey="blocked" name="Blocked" stroke="var(--series-2)" strokeWidth={2} dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--surface)" }} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
+    </div>
+  );
+}
+
+const SLICE_COLORS = ["var(--series-1)", "var(--series-2)", "var(--cat-3)", "var(--cat-4)", "var(--cat-5)", "var(--cat-6)"];
+const MAX_SLICES = SLICE_COLORS.length;
+
+export interface Slice {
+  key: string;
+  label: string;
+  value: number;
+  color?: string;
+}
+
+function foldSlices(items: Slice[]): (Slice & { color: string })[] {
+  const sorted = items.filter((i) => i.value > 0);
+  const keep = sorted.length > MAX_SLICES ? sorted.slice(0, MAX_SLICES - 1) : sorted;
+  const rest = sorted.slice(keep.length);
+  const out = keep.map((s, i) => ({ ...s, color: s.color ?? SLICE_COLORS[i] }));
+  if (rest.length) {
+    out.push({ key: "__other", label: `Other (${rest.length})`, value: rest.reduce((n, s) => n + s.value, 0), color: "var(--cat-other)" });
+  }
+  return out;
+}
+
+function SliceTooltip({ active, payload, total }: { active?: boolean; payload?: { payload: Slice & { color: string } }[]; total: number }) {
+  if (!active || !payload?.length) return null;
+  const s = payload[0].payload;
+  return (
+    <div className="chart-tooltip">
+      <div className="row gap-s">
+        <span className="swatch" style={{ background: s.color }} /> {s.label}
+      </div>
+      <div>
+        <strong>{formatNumber(s.value)}</strong> <span className="muted">({formatPercent(s.value, total)})</span>
+      </div>
+    </div>
+  );
+}
+
+export function DonutChart({ items, centerLabel = "queries", empty = "No data for this period" }: { items: Slice[]; centerLabel?: string; empty?: string }) {
+  const [active, setActive] = useState<string | null>(null);
+  const slices = foldSlices(items);
+  const total = slices.reduce((n, s) => n + s.value, 0);
+  if (!total) return <div className="empty small">{empty}</div>;
+  return (
+    <div className="donut">
+      <div className="donut-chart">
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie
+              data={slices}
+              dataKey="value"
+              nameKey="label"
+              innerRadius="62%"
+              outerRadius="100%"
+              startAngle={90}
+              endAngle={-270}
+              stroke="var(--surface)"
+              strokeWidth={2}
+              isAnimationActive={false}
+              onMouseEnter={(_, i) => setActive(slices[i]?.key ?? null)}
+              onMouseLeave={() => setActive(null)}
+            >
+              {slices.map((s) => (
+                <Cell key={s.key} fill={s.color} opacity={active && active !== s.key ? 0.45 : 1} />
+              ))}
+            </Pie>
+            <Tooltip content={<SliceTooltip total={total} />} />
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="donut-center">
+          <strong>{compactNumber(total)}</strong>
+          <span className="muted small">{centerLabel}</span>
+        </div>
+      </div>
+      <ul className="donut-legend">
+        {slices.map((s) => (
+          <li
+            key={s.key}
+            className={active === s.key ? "active" : ""}
+            onMouseEnter={() => setActive(s.key)}
+            onMouseLeave={() => setActive(null)}
+            title={`${formatNumber(s.value)} queries`}
+          >
+            <span className="swatch" style={{ background: s.color }} />
+            <span className="grow truncate">{s.label}</span>
+            <span className="value">
+              {formatPercent(s.value, total)} <span className="muted small">{compactNumber(s.value)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
