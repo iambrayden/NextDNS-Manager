@@ -47,6 +47,14 @@ function Toasts() {
   );
 }
 
+function Credit() {
+  return (
+    <a className="credit" href="https://github.com/iambrayden" target="_blank" rel="noreferrer">
+      Built with <span aria-label="love">❤️</span> by iambrayden
+    </a>
+  );
+}
+
 function Shell({ authEnabled }: { authEnabled: boolean }) {
   const { profiles, profilesError, reloadProfiles, config } = useApp();
   const pid = useMatch("/p/:pid/*")?.params.pid;
@@ -115,6 +123,7 @@ function Shell({ authEnabled }: { authEnabled: boolean }) {
               </button>
             )}
           </div>
+          <Credit />
         </nav>
       </aside>
       <div className="main">
@@ -209,6 +218,7 @@ function Login({ onDone }: { onDone: () => void }) {
           Sign in
         </button>
       </form>
+      <Credit />
     </div>
   );
 }
