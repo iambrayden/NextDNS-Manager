@@ -1,0 +1,24 @@
+services:
+  nextdns-manager:
+    image: ghcr.io/iambrayden/nextdns-manager:latest
+    container_name: nextdns-manager
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8000"
+    environment:
+      NEXTDNS_API_KEY: ${NEXTDNS_API_KEY:-}
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      SECRET_KEY: ${SECRET_KEY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      UNIFI_URL: ${UNIFI_URL:-}
+      UNIFI_API_KEY: ${UNIFI_API_KEY:-}
+      UNIFI_USERNAME: ${UNIFI_USERNAME:-}
+      UNIFI_PASSWORD: ${UNIFI_PASSWORD:-}
+      UNIFI_SITE: ${UNIFI_SITE:-default}
+      UNIFI_VERIFY_SSL: ${UNIFI_VERIFY_SSL:-false}
+      UNIFI_SYNC_MINUTES: ${UNIFI_SYNC_MINUTES:-0}
+    volumes:
+      - nextdns-manager-data:/data
+
+volumes:
+  nextdns-manager-data:

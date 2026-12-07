@@ -1,0 +1,237 @@
+import { useMemo, useState } from "react";
+import { useParams } from "react-router-dom";
+import { nd, qs, type Device, type Envelope } from "../api";
+import { BarList, QueriesChart, type SeriesPoint } from "../components/charts";
+import { Card, ErrorBox, Loading, PageHeader, Segmented, formatNumber, formatPercent } from "../components/ui";
+import { useApp, useAsync } from "../state";
+
+export const RANGES = [
+  { value: "-1d", label: "24 hours" },
+  { value: "-7d", label: "7 days" },
+  { value: "-30d", label: "30 days" },
+  { value: "-3M", label: "3 months" },
+] as const;
+
+type Range = (typeof RANGES)[number]["value"];
+
+interface Named {
+  queries: number;
+  [k: string]: unknown;
+}
+
+const countryNames = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(undefined, { type: "region" }) : null;
+
+function countryName(code: string): string {
+  try {
+    return countryNames?.of(code.toUpperCase()) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+export default function Overview() {
+  const { pid = "" } = useParams();
+  const { deviceName, toast } = useApp();
+  const [range, setRange] = useState<Range>("-7d");
+  const [device, setDevice] = useState("");
+
+  const devices = useAsync(
+    () => nd<Envelope<Device[]>>(`profiles/${pid}/analytics/devices${qs({ from: range, limit: 100 })}`).then((r) => r.data),
+    [pid, range],
+  );
+
+  const data = useAsync(async () => {
+    const base = `profiles/${pid}/analytics`;
+    const p = (extra: Record<string, string | number> = {}) => qs({ from: range, device: device || undefined, ...extra });
+    const get = (path: string, extra?: Record<string, string | number>) =>
+      nd<Envelope<Named[]>>(`${base}/${path}${p(extra)}`).catch(() => ({ data: [] as Named[] }) as Envelope<Named[]>);
+    const [status, series, top, blocked, reasons, types, protocols, encryption, dnssec, ipVersions, countries, gafam] =
+      await Promise.all([
+        get("status"),
+        nd<Envelope<{ status: string; queries: number[] }[]>>(`${base}/status;series${p()}`).catch(() => null),
+        get("domains", { limit: 10 }),
+        get("domains", { status: "blocked", limit: 10 }),
+        get("reasons", { limit: 10 }),
+        get("queryTypes", { limit: 10 }),
+        get("protocols"),
+        get("encryption"),
+        get("dnssec"),
+        get("ipVersions"),
+        get("destinations", { type: "countries", limit: 10 }),
+        get("destinations", { type: "gafam" }),
+      ]);
+    return { status, series, top, blocked, reasons, types, protocols, encryption, dnssec, ipVersions, countries, gafam };
+  }, [pid, range, device]);
+
+  const totals = useMemo(() => {
+    const rows = data.data?.status.data ?? [];
+    const by = (s: string) => (rows.find((r) => r.status === s)?.queries as number) ?? 0;
+    const total = rows.reduce((sum, r) => sum + (r.queries ?? 0), 0);
+    return { total, blocked: by("blocked"), allowed: by("allowed") };
+  }, [data.data]);
+
+  const series: SeriesPoint[] = useMemo(() => {
+    const s = data.data?.series;
+    const times = s?.meta?.series?.times ?? [];
+    if (!s || !times.length) return [];
+    return times.map((t, i) => {
+      let total = 0;
+      let blocked = 0;
+      for (const row of s.data) {
+        const v = row.queries[i] ?? 0;
+        total += v;
+        if (row.status === "blocked") blocked += v;
+      }
+      return { time: new Date(t).getTime(), total, blocked };
+    });
+  }, [data.data]);
+
+  const listAction = async (list: "denylist" | "allowlist", domain: string) => {
+    try {
+      await nd(`profiles/${pid}/${list}`, { method: "POST", body: { id: domain, active: true } });
+      toast(`${domain} added to the ${list === "denylist" ? "denylist" : "allowlist"}`);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+
+  const d = data.data;
+  const simple = (rows: Named[] | undefined, label: (r: Named) => string, key: (r: Named) => string) =>
+    (rows ?? []).map((r) => ({ key: key(r), label: label(r), value: r.queries }));
+
+  return (
+    <>
+      <PageHeader
+        title="Overview"
+        actions={
+          <>
+            <select value={device} onChange={(e) => setDevice(e.target.value)} aria-label="Device">
+              <option value="">All devices</option>
+              {(devices.data ?? []).map((dv) => (
+                <option key={dv.id} value={dv.id}>
+                  {deviceName(dv)}
+                </option>
+              ))}
+            </select>
+            <Segmented label="Time range" value={range} options={[...RANGES]} onChange={setRange} />
+          </>
+        }
+      />
+      {data.error && <ErrorBox message={data.error} onRetry={data.reload} />}
+      {data.loading && !d ? (
+        <Loading />
+      ) : (
+        <div className={`stack-l${data.loading ? " stale" : ""}`}>
+          <div className="stats">
+            <div className="stat">
+              <div className="stat-label">Queries</div>
+              <div className="stat-value">{formatNumber(totals.total)}</div>
+            </div>
+            <div className="stat">
+              <div className="stat-label">Blocked</div>
+              <div className="stat-value">{formatNumber(totals.blocked)}</div>
+              <div className="muted small">{formatPercent(totals.blocked, totals.total)} of all queries</div>
+            </div>
+            <div className="stat">
+              <div className="stat-label">Allowed by allowlist</div>
+              <div className="stat-value">{formatNumber(totals.allowed)}</div>
+            </div>
+            <div className="stat">
+              <div className="stat-label">Devices seen</div>
+              <div className="stat-value">{formatNumber(devices.data?.length ?? 0)}</div>
+            </div>
+          </div>
+
+          <Card title="Queries over time">
+            <QueriesChart data={series} />
+          </Card>
+
+          <div className="grid-2">
+            <Card title="Top domains">
+              <BarList
+                total={totals.total}
+                items={(d?.top.data ?? []).map((r) => ({
+                  key: r.domain as string,
+                  label: r.domain as string,
+                  value: r.queries,
+                  action: (
+                    <button className="btn tiny ghost" onClick={() => listAction("denylist", r.domain as string)}>
+                      Block
+                    </button>
+                  ),
+                }))}
+              />
+            </Card>
+            <Card title="Top blocked domains">
+              <BarList
+                tone="series-2"
+                total={totals.blocked}
+                items={(d?.blocked.data ?? []).map((r) => ({
+                  key: r.domain as string,
+                  label: r.domain as string,
+                  value: r.queries,
+                  action: (
+                    <button className="btn tiny ghost" onClick={() => listAction("allowlist", r.domain as string)}>
+                      Allow
+                    </button>
+                  ),
+                }))}
+              />
+            </Card>
+            <Card title="Block reasons">
+              <BarList tone="series-2" total={totals.blocked} items={simple(d?.reasons.data, (r) => r.name as string, (r) => r.id as string)} />
+            </Card>
+            <Card title="Devices">
+              <BarList
+                total={totals.total}
+                items={(devices.data ?? []).slice(0, 10).map((dv) => ({
+                  key: dv.id,
+                  label: deviceName(dv),
+                  sub: [dv.model, dv.localIp].filter(Boolean).join(" · "),
+                  value: dv.queries,
+                }))}
+              />
+            </Card>
+            <Card title="Query types">
+              <BarList total={totals.total} items={simple(d?.types.data, (r) => (r.name as string) ?? String(r.type), (r) => String(r.type))} />
+            </Card>
+            <Card title="Protocols">
+              <BarList total={totals.total} items={simple(d?.protocols.data, (r) => r.protocol as string, (r) => r.protocol as string)} />
+            </Card>
+            <Card title="Traffic destinations">
+              <BarList
+                total={totals.total}
+                items={simple(d?.countries.data, (r) => countryName(r.code as string), (r) => r.code as string)}
+              />
+            </Card>
+            <Card title="Big tech companies" subtitle="Queries to Google, Apple, Facebook, Amazon and Microsoft">
+              <BarList
+                total={totals.total}
+                items={simple(
+                  d?.gafam.data,
+                  (r) => {
+                    const c = r.company as string;
+                    return c ? c.charAt(0).toUpperCase() + c.slice(1) : "Other";
+                  },
+                  (r) => String(r.company),
+                )}
+              />
+            </Card>
+            <Card title="Encryption">
+              <BarList total={totals.total} items={simple(d?.encryption.data, (r) => (r.encrypted ? "Encrypted" : "Unencrypted"), (r) => String(r.encrypted))} />
+            </Card>
+            <Card title="DNSSEC and IP versions">
+              <BarList
+                total={totals.total}
+                items={[
+                  ...simple(d?.dnssec.data, (r) => (r.validated ? "DNSSEC validated" : "Not validated"), (r) => `dnssec-${r.validated}`),
+                  ...simple(d?.ipVersions.data, (r) => `IPv${r.version}`, (r) => `ip-${r.version}`),
+                ]}
+              />
+            </Card>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

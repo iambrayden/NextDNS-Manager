@@ -1,0 +1,4 @@
+services:
+  nextdns-manager:
+    image: nextdns-manager:local
+    build: .
