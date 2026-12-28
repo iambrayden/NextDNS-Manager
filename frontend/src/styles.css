@@ -1147,3 +1147,16 @@ code,
   color: var(--text);
   text-decoration: none;
 }
+
+.hint-list {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hint-list p {
+  margin: 0;
+}

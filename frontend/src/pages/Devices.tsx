@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, nd, qs, type Alias, type Device, type Envelope } from "../api";
-import { Card, Empty, ErrorBox, Loading, Modal, PageHeader, Segmented, formatNumber } from "../components/ui";
+import { BarList } from "../components/charts";
+import { Card, Empty, ErrorBox, Loading, Modal, PageHeader, Segmented, formatNumber, formatPercent } from "../components/ui";
 import { useApp, useAsync } from "../state";
 import { RANGES } from "./Overview";
 
@@ -215,6 +216,92 @@ function UnifiImport({ pid, onClose }: { pid: string; onClose: () => void }) {
   );
 }
 
+interface SourceIp {
+  ip: string;
+  queries: number;
+  network?: { isp?: string; asn?: number; cellular?: boolean; vpn?: boolean };
+  geo?: { city?: string; countryCode?: string };
+}
+
+const PLAIN_PROTOCOLS = new Set(["UDP", "TCP"]);
+
+function UnidentifiedBreakdown({ pid, range, queries, total }: { pid: string; range: string; queries: number; total: number }) {
+  const data = useAsync(async () => {
+    const p = qs({ from: range, device: "__UNIDENTIFIED__", limit: 10 });
+    const get = <T,>(path: string) =>
+      nd<Envelope<T[]>>(`profiles/${pid}/analytics/${path}${p}`)
+        .then((r) => r.data)
+        .catch(() => [] as T[]);
+    const [protocols, ips, domains] = await Promise.all([
+      get<{ protocol: string; queries: number }>("protocols"),
+      get<SourceIp>("ips"),
+      get<{ domain: string; queries: number }>("domains"),
+    ]);
+    return { protocols, ips, domains };
+  }, [pid, range]);
+
+  const d = data.data;
+  const plain = (d?.protocols ?? []).filter((p) => PLAIN_PROTOCOLS.has(p.protocol)).reduce((n, p) => n + p.queries, 0);
+  const encrypted = (d?.protocols ?? []).reduce((n, p) => n + p.queries, 0) - plain;
+
+  return (
+    <Card
+      title="Where unidentified queries come from"
+      subtitle={`${formatNumber(queries)} queries (${formatPercent(queries, total)} of all traffic) reached NextDNS without a device name or local IP, so custom names can't be attached to them.`}
+    >
+      {data.loading && !d ? (
+        <Loading />
+      ) : data.error ? (
+        <ErrorBox message={data.error} onRetry={data.reload} />
+      ) : (
+        <>
+          <div className="grid-3">
+            <div>
+              <h3>By protocol</h3>
+              <BarList total={queries} items={(d?.protocols ?? []).map((r) => ({ key: r.protocol, label: r.protocol, value: r.queries }))} />
+            </div>
+            <div>
+              <h3>By source IP</h3>
+              <BarList
+                total={queries}
+                items={(d?.ips ?? []).map((r) => ({
+                  key: r.ip,
+                  label: <span className="mono">{r.ip}</span>,
+                  sub: [r.network?.isp, r.geo?.city, r.network?.cellular ? "cellular" : null, r.network?.vpn ? "VPN" : null].filter(Boolean).join(" · "),
+                  value: r.queries,
+                }))}
+              />
+            </div>
+            <div>
+              <h3>Top domains</h3>
+              <BarList total={queries} items={(d?.domains ?? []).map((r) => ({ key: r.domain, label: r.domain, value: r.queries }))} />
+            </div>
+          </div>
+          <div className="hint-list">
+            {plain > 0 && (
+              <p>
+                <strong>{formatPercent(plain, queries)} is plain DNS (UDP/TCP).</strong> That traffic arrives through your linked IP, which never carries
+                device details. Usually something on the network is using the NextDNS IPv4 servers directly, or the gateway is forwarding to them.
+              </p>
+            )}
+            {encrypted > 0 && (
+              <p>
+                <strong>{formatPercent(encrypted, queries)} is encrypted but unnamed.</strong> A router or device is using this profile's DoH/DoT endpoint
+                without a device name, so NextDNS sees one anonymous client. UniFi's built-in Encrypted DNS works this way: every client behind it
+                shows up as unidentified.
+              </p>
+            )}
+            <p className="muted small">
+              To name these devices, route their DNS through the NextDNS CLI with client reporting on (for example on the UDM Pro, or the host already
+              reporting local IPs), and point every network and VLAN at it.
+            </p>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
 export default function Devices() {
   const { pid = "" } = useParams();
   const { aliases, setAliases, config, toast } = useApp();
@@ -320,6 +407,14 @@ export default function Devices() {
           custom name empty and save to remove it.
         </p>
       </Card>
+
+      {(() => {
+        const unidentified = devices.data?.find((d) => d.id === "__UNIDENTIFIED__");
+        const total = (devices.data ?? []).reduce((n, d) => n + d.queries, 0);
+        return unidentified && unidentified.queries > 0 ? (
+          <UnidentifiedBreakdown pid={pid} range={range} queries={unidentified.queries} total={total} />
+        ) : null;
+      })()}
 
       <Card
         title="Names by local IP"
