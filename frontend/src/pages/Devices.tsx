@@ -6,7 +6,7 @@ import { GroupSelect } from "../components/groups";
 import { Card, Empty, ErrorBox, Loading, Modal, PageHeader, Segmented, formatNumber, formatPercent, timeAgo } from "../components/ui";
 import { matchFingerprint, type Fingerprint } from "../fingerprints";
 import { useApp, useAsync } from "../state";
-import { RANGES } from "./Overview";
+import { RANGES, rangeFrom } from "./Overview";
 
 interface DeviceMatch {
   kind: "device";
@@ -229,7 +229,7 @@ const PLAIN_PROTOCOLS = new Set(["UDP", "TCP"]);
 
 function UnidentifiedBreakdown({ pid, range, queries, total }: { pid: string; range: string; queries: number; total: number }) {
   const data = useAsync(async () => {
-    const p = qs({ from: range, device: "__UNIDENTIFIED__", limit: 10 });
+    const p = qs({ from: rangeFrom(range), device: "__UNIDENTIFIED__", limit: 10 });
     const get = <T,>(path: string) =>
       nd<Envelope<T[]>>(`profiles/${pid}/analytics/${path}${p}`)
         .then((r) => r.data)
@@ -315,7 +315,7 @@ function DetectedDevices({ pid, range }: { pid: string; range: string }) {
   const data = useAsync(async () => {
     const [domains, logs] = await Promise.all([
       nd<Envelope<{ domain: string; queries: number }[]>>(
-        `profiles/${pid}/analytics/domains${qs({ from: range, device: "__UNIDENTIFIED__", limit: 500 })}`,
+        `profiles/${pid}/analytics/domains${qs({ from: rangeFrom(range), device: "__UNIDENTIFIED__", limit: 500 })}`,
       )
         .then((r) => r.data)
         .catch(() => []),
@@ -397,7 +397,7 @@ export default function Devices() {
   const [importing, setImporting] = useState(false);
   const [newIp, setNewIp] = useState({ ip: "", name: "" });
   const devices = useAsync(
-    () => nd<Envelope<Device[]>>(`profiles/${pid}/analytics/devices${qs({ from: range, limit: 500 })}`).then((r) => r.data),
+    () => nd<Envelope<Device[]>>(`profiles/${pid}/analytics/devices${qs({ from: rangeFrom(range), limit: 500 })}`).then((r) => r.data),
     [pid, range],
   );
 

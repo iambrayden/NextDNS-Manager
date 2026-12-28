@@ -8,6 +8,8 @@ import { groupColor } from "../groups";
 import { useApp, useAsync } from "../state";
 
 export const RANGES = [
+  { value: "-15min", label: "15 minutes" },
+  { value: "-1h", label: "1 hour" },
   { value: "-1d", label: "24 hours" },
   { value: "-7d", label: "7 days" },
   { value: "-30d", label: "30 days" },
@@ -15,6 +17,20 @@ export const RANGES = [
 ] as const;
 
 type Range = (typeof RANGES)[number]["value"];
+
+const SHORT_RANGES: Record<string, { minutes: number; interval: number }> = {
+  "-15min": { minutes: 15, interval: 60 },
+  "-1h": { minutes: 60, interval: 120 },
+};
+
+export function rangeFrom(range: string): string {
+  const short = SHORT_RANGES[range];
+  return short ? new Date(Date.now() - short.minutes * 60_000).toISOString() : range;
+}
+
+function seriesInterval(range: string): number | undefined {
+  return SHORT_RANGES[range]?.interval;
+}
 
 interface Named {
   queries: number;
@@ -38,19 +54,19 @@ export default function Overview() {
   const [device, setDevice] = useState("");
 
   const devices = useAsync(
-    () => nd<Envelope<Device[]>>(`profiles/${pid}/analytics/devices${qs({ from: range, limit: 100 })}`).then((r) => r.data),
+    () => nd<Envelope<Device[]>>(`profiles/${pid}/analytics/devices${qs({ from: rangeFrom(range), limit: 100 })}`).then((r) => r.data),
     [pid, range],
   );
 
   const data = useAsync(async () => {
     const base = `profiles/${pid}/analytics`;
-    const p = (extra: Record<string, string | number> = {}) => qs({ from: range, device: device || undefined, ...extra });
+    const p = (extra: Record<string, string | number> = {}) => qs({ from: rangeFrom(range), device: device || undefined, ...extra });
     const get = (path: string, extra?: Record<string, string | number>) =>
       nd<Envelope<Named[]>>(`${base}/${path}${p(extra)}`).catch(() => ({ data: [] as Named[] }) as Envelope<Named[]>);
     const [status, series, top, blocked, reasons, types, protocols, encryption, dnssec, ipVersions, countries, gafam] =
       await Promise.all([
         get("status"),
-        nd<Envelope<{ status: string; queries: number[] }[]>>(`${base}/status;series${p()}`).catch(() => null),
+        nd<Envelope<{ status: string; queries: number[] }[]>>(`${base}/status;series${p(seriesInterval(range) ? { interval: seriesInterval(range)! } : {})}`).catch(() => null),
         get("domains", { limit: 10 }),
         get("domains", { status: "blocked", limit: 10 }),
         get("reasons", { limit: 10 }),

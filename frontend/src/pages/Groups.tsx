@@ -6,7 +6,7 @@ import { GroupSelect, useAssignGroup } from "../components/groups";
 import { Card, ConfirmButton, Empty, ErrorBox, Loading, Modal, PageHeader, Segmented, formatNumber, formatPercent } from "../components/ui";
 import { GROUP_COLORS, groupColor } from "../groups";
 import { useApp, useAsync } from "../state";
-import { RANGES } from "./Overview";
+import { RANGES, rangeFrom } from "./Overview";
 
 interface Draft {
   id?: number;
@@ -107,7 +107,7 @@ export default function Groups() {
   const [range, setRange] = useState<string>("-30d");
   const [editing, setEditing] = useState<Draft | null>(null);
   const devices = useAsync(
-    () => nd<Envelope<Device[]>>(`profiles/${pid}/analytics/devices${qs({ from: range, limit: 500 })}`).then((r) => r.data),
+    () => nd<Envelope<Device[]>>(`profiles/${pid}/analytics/devices${qs({ from: rangeFrom(range), limit: 500 })}`).then((r) => r.data),
     [pid, range],
   );
 
