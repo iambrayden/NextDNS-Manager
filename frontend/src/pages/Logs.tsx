@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, nd, qs, type Device, type Envelope, type LogEntry } from "../api";
+import { GroupTag } from "../components/groups";
 import { ConfirmButton, Empty, ErrorBox, Loading, PageHeader, Segmented, StatusBadge, Toggle } from "../components/ui";
 import { useApp, useAsync } from "../state";
 
@@ -11,6 +12,7 @@ const STATUS_OPTIONS = [
 ];
 
 const LIVE_LIMIT = 500;
+const GROUP_SCAN_PAGES = 5;
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
@@ -23,7 +25,8 @@ function useDebounced<T>(value: T, ms: number): T {
 
 export default function Logs() {
   const { pid = "" } = useParams();
-  const { deviceName, hasAlias, toast } = useApp();
+  const { deviceName, hasAlias, toast, groups, groupOf } = useApp();
+  const [group, setGroup] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [device, setDevice] = useState("");
@@ -48,21 +51,49 @@ export default function Logs() {
     [q, status, device, raw],
   );
 
+  const inGroup = useCallback(
+    (e: LogEntry) => {
+      if (!group) return true;
+      const g = groupOf(e.device);
+      return group === "none" ? !g && !!e.device : String(g?.id) === group;
+    },
+    [group, groupOf],
+  );
+
+  const fetchPage = useCallback(
+    async (start?: string) => {
+      if (!group) {
+        const res = await nd<Envelope<LogEntry[]>>(`profiles/${pid}/logs${filters({ limit: 100, cursor: start })}`);
+        return { rows: res.data, next: res.meta?.pagination?.cursor ?? null };
+      }
+      const rows: LogEntry[] = [];
+      let next: string | null | undefined = start;
+      for (let page = 0; page < GROUP_SCAN_PAGES && rows.length < 100; page++) {
+        const res: Envelope<LogEntry[]> = await nd<Envelope<LogEntry[]>>(`profiles/${pid}/logs${filters({ limit: 1000, cursor: next ?? undefined })}`);
+        rows.push(...res.data.filter(inGroup));
+        next = res.meta?.pagination?.cursor ?? null;
+        if (!next) break;
+      }
+      return { rows, next: next ?? null };
+    },
+    [pid, filters, group, inGroup],
+  );
+
   const load = useCallback(async () => {
     const id = ++seq.current;
     setLoading(true);
     try {
-      const res = await nd<Envelope<LogEntry[]>>(`profiles/${pid}/logs${filters({ limit: 100 })}`);
+      const res = await fetchPage();
       if (id !== seq.current) return;
-      setEntries(res.data);
-      setCursor(res.meta?.pagination?.cursor ?? null);
+      setEntries(res.rows);
+      setCursor(res.next);
       setError(null);
     } catch (e) {
       if (id === seq.current) setError((e as Error).message);
     } finally {
       if (id === seq.current) setLoading(false);
     }
-  }, [pid, filters]);
+  }, [fetchPage]);
 
   useEffect(() => {
     load();
@@ -74,6 +105,7 @@ export default function Logs() {
     source.onmessage = (ev) => {
       try {
         const entry = JSON.parse(ev.data) as LogEntry;
+        if (!inGroup(entry)) return;
         setEntries((prev) => [entry, ...prev].slice(0, LIVE_LIMIT));
       } catch {
         return;
@@ -86,15 +118,15 @@ export default function Logs() {
       }
     };
     return () => source.close();
-  }, [live, pid, filters, toast]);
+  }, [live, pid, filters, toast, inGroup]);
 
   const loadMore = async () => {
     if (!cursor) return;
     setLoadingMore(true);
     try {
-      const res = await nd<Envelope<LogEntry[]>>(`profiles/${pid}/logs${filters({ limit: 100, cursor })}`);
-      setEntries((prev) => [...prev, ...res.data]);
-      setCursor(res.meta?.pagination?.cursor ?? null);
+      const res = await fetchPage(cursor);
+      setEntries((prev) => [...prev, ...res.rows]);
+      setCursor(res.next);
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -168,6 +200,17 @@ export default function Logs() {
             </option>
           ))}
         </select>
+        {groups.length > 0 && (
+          <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Group">
+            <option value="">All groups</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+            <option value="none">No group</option>
+          </select>
+        )}
         <label className="row gap-s small">
           <Toggle checked={raw} onChange={setRaw} label="Show all queries" /> All query types
         </label>
@@ -210,7 +253,10 @@ export default function Logs() {
                     </div>
                   </td>
                   <td>
-                    <div className={hasAlias(e.device) ? "alias" : ""}>{deviceName(e.device)}</div>
+                    <div className="row gap-s wrap">
+                      <span className={hasAlias(e.device) ? "alias" : ""}>{deviceName(e.device)}</span>
+                      <GroupTag group={groupOf(e.device)} />
+                    </div>
                     <div className="muted small">{[e.device?.localIp, e.clientIp].filter(Boolean).join(" · ")}</div>
                   </td>
                   <td>

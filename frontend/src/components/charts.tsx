@@ -142,13 +142,23 @@ function SliceTooltip({ active, payload, total }: { active?: boolean; payload?: 
   );
 }
 
-export function DonutChart({ items, centerLabel = "queries", empty = "No data for this period" }: { items: Slice[]; centerLabel?: string; empty?: string }) {
+export function DonutChart({
+  items,
+  centerLabel = "queries",
+  empty = "No data for this period",
+  wide,
+}: {
+  items: Slice[];
+  centerLabel?: string;
+  empty?: string;
+  wide?: boolean;
+}) {
   const [active, setActive] = useState<string | null>(null);
   const slices = foldSlices(items);
   const total = slices.reduce((n, s) => n + s.value, 0);
   if (!total) return <div className="empty small">{empty}</div>;
   return (
-    <div className="donut">
+    <div className={`donut${wide ? " wide" : ""}`}>
       <div className="donut-chart">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>

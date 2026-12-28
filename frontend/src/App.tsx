@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocat
 import { api } from "./api";
 import { ErrorBox, Loading } from "./components/ui";
 import Devices from "./pages/Devices";
+import Groups from "./pages/Groups";
 import Integrations from "./pages/Integrations";
 import Logs from "./pages/Logs";
 import Overview from "./pages/Overview";
@@ -14,6 +15,7 @@ const NAV = [
   { to: "overview", label: "Overview" },
   { to: "logs", label: "Logs" },
   { to: "devices", label: "Devices" },
+  { to: "groups", label: "Groups" },
   { to: "security", label: "Security" },
   { to: "privacy", label: "Privacy" },
   { to: "parental", label: "Parental control" },
@@ -171,6 +173,7 @@ function ProfileRoutes() {
       <Route path="overview" element={<Overview key={pid} />} />
       <Route path="logs" element={<Logs key={pid} />} />
       <Route path="devices" element={<Devices key={pid} />} />
+      <Route path="groups" element={<Groups key={pid} />} />
       <Route path="security" element={<Security key={pid} />} />
       <Route path="privacy" element={<Privacy key={pid} />} />
       <Route path="parental" element={<Parental key={pid} />} />

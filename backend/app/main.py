@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import ipaddress
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -199,6 +200,79 @@ async def remove_alias(kind: str, key: str):
     if not db.delete_alias(kind, key):
         raise HTTPException(status_code=404, detail="Alias not found")
     return {"data": db.list_aliases()}
+
+
+class GroupBody(BaseModel):
+    name: str | None = None
+    color: int | None = None
+    subnets: list[str] | None = None
+    position: int | None = None
+
+
+class MemberBody(BaseModel):
+    kind: str
+    key: str
+    groupId: int | None = None
+
+
+def _clean_group(body: GroupBody) -> dict:
+    fields = body.model_dump(exclude_none=True)
+    if "name" in fields:
+        fields["name"] = fields["name"].strip()
+        if not fields["name"]:
+            raise HTTPException(status_code=400, detail="Group name is required")
+    if "color" in fields:
+        fields["color"] = min(max(fields["color"], 1), 8)
+    if "subnets" in fields:
+        cleaned = []
+        for raw in fields["subnets"]:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                cleaned.append(str(ipaddress.ip_network(raw, strict=False)))
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"Not a valid subnet: {raw}")
+        fields["subnets"] = cleaned
+    return fields
+
+
+@app.get("/api/groups", dependencies=protected)
+async def get_groups():
+    return {"data": db.list_groups()}
+
+
+@app.post("/api/groups", dependencies=protected)
+async def add_group(body: GroupBody):
+    fields = _clean_group(body)
+    if "name" not in fields:
+        raise HTTPException(status_code=400, detail="Group name is required")
+    db.create_group(fields["name"], fields.get("color", 1), fields.get("subnets", []))
+    return {"data": db.list_groups()}
+
+
+@app.patch("/api/groups/{group_id}", dependencies=protected)
+async def edit_group(group_id: int, body: GroupBody):
+    if not db.update_group(group_id, _clean_group(body)):
+        raise HTTPException(status_code=404, detail="Group not found")
+    return {"data": db.list_groups()}
+
+
+@app.delete("/api/groups/{group_id}", dependencies=protected)
+async def remove_group(group_id: int):
+    if not db.delete_group(group_id):
+        raise HTTPException(status_code=404, detail="Group not found")
+    return {"data": db.list_groups()}
+
+
+@app.put("/api/groups/members", dependencies=protected)
+async def assign_member(body: MemberBody):
+    if body.kind not in db.ALIAS_KINDS or not body.key.strip():
+        raise HTTPException(status_code=400, detail="Invalid member")
+    if body.groupId is not None and not any(g["id"] == body.groupId for g in db.list_groups()):
+        raise HTTPException(status_code=404, detail="Group not found")
+    db.set_member(body.kind, body.key.strip(), body.groupId)
+    return {"data": db.list_groups()}
 
 
 class UnifiConfigBody(BaseModel):

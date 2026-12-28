@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, nd, qs, type Alias, type Device, type Envelope } from "../api";
+import { api, nd, qs, type Alias, type Device, type Envelope, type LogEntry } from "../api";
 import { BarList } from "../components/charts";
-import { Card, Empty, ErrorBox, Loading, Modal, PageHeader, Segmented, formatNumber, formatPercent } from "../components/ui";
+import { GroupSelect } from "../components/groups";
+import { Card, Empty, ErrorBox, Loading, Modal, PageHeader, Segmented, formatNumber, formatPercent, timeAgo } from "../components/ui";
+import { matchFingerprint, type Fingerprint } from "../fingerprints";
 import { useApp, useAsync } from "../state";
 import { RANGES } from "./Overview";
 
@@ -302,6 +304,92 @@ function UnidentifiedBreakdown({ pid, range, queries, total }: { pid: string; ra
   );
 }
 
+interface Detected {
+  fp: Fingerprint;
+  queries: number;
+  domains: { domain: string; queries: number }[];
+  lastSeen: string | null;
+}
+
+function DetectedDevices({ pid, range }: { pid: string; range: string }) {
+  const data = useAsync(async () => {
+    const [domains, logs] = await Promise.all([
+      nd<Envelope<{ domain: string; queries: number }[]>>(
+        `profiles/${pid}/analytics/domains${qs({ from: range, device: "__UNIDENTIFIED__", limit: 500 })}`,
+      )
+        .then((r) => r.data)
+        .catch(() => []),
+      nd<Envelope<LogEntry[]>>(`profiles/${pid}/logs${qs({ device: "__UNIDENTIFIED__", limit: 1000 })}`)
+        .then((r) => r.data)
+        .catch(() => [] as LogEntry[]),
+    ]);
+    const found = new Map<string, Detected>();
+    for (const row of domains) {
+      const fp = matchFingerprint(row.domain);
+      if (!fp) continue;
+      const entry = found.get(fp.id) ?? { fp, queries: 0, domains: [], lastSeen: null };
+      entry.queries += row.queries;
+      entry.domains.push(row);
+      found.set(fp.id, entry);
+    }
+    for (const log of logs) {
+      const fp = matchFingerprint(log.domain);
+      if (!fp) continue;
+      const entry = found.get(fp.id) ?? { fp, queries: 0, domains: [], lastSeen: null };
+      if (!entry.lastSeen || log.timestamp > entry.lastSeen) entry.lastSeen = log.timestamp;
+      found.set(fp.id, entry);
+    }
+    return [...found.values()].sort((a, b) => b.queries - a.queries);
+  }, [pid, range]);
+
+  return (
+    <Card
+      title="Devices detected in unidentified traffic"
+      subtitle="Guessed from the domains unidentified clients look up. This tells you which kinds of devices are hiding in that traffic, not how many of each."
+    >
+      {data.loading && !data.data ? (
+        <Loading label="Looking for known devices" />
+      ) : data.error ? (
+        <ErrorBox message={data.error} onRetry={data.reload} />
+      ) : !data.data?.length ? (
+        <Empty>No known device types found in unidentified traffic.</Empty>
+      ) : (
+        <div className="table-wrap">
+          <table className="table compact">
+            <thead>
+              <tr>
+                <th>Looks like</th>
+                <th>Kind</th>
+                <th>Matched domains</th>
+                <th className="right">Queries</th>
+                <th className="right">Last seen</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.data.map((d) => (
+                <tr key={d.fp.id}>
+                  <td>{d.fp.name}</td>
+                  <td className="muted small">{d.fp.kind}</td>
+                  <td className="small mono">
+                    {d.domains
+                      .sort((a, b) => b.queries - a.queries)
+                      .slice(0, 3)
+                      .map((x) => x.domain)
+                      .join(", ") || "–"}
+                    {d.domains.length > 3 && <span className="muted"> +{d.domains.length - 3}</span>}
+                  </td>
+                  <td className="right">{d.queries ? formatNumber(d.queries) : "–"}</td>
+                  <td className="right nowrap muted small">{d.lastSeen ? timeAgo(d.lastSeen) : "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function Devices() {
   const { pid = "" } = useParams();
   const { aliases, setAliases, config, toast } = useApp();
@@ -364,6 +452,7 @@ export default function Devices() {
                   <th>NextDNS name</th>
                   <th>Model</th>
                   <th>Local IP</th>
+                  <th>Group</th>
                   <th className="right">Queries</th>
                 </tr>
               </thead>
@@ -393,6 +482,7 @@ export default function Devices() {
                       <td>{d.name || <span className="muted">–</span>}</td>
                       <td className="muted">{d.model || "–"}</td>
                       <td className="mono">{d.localIp || "–"}</td>
+                      <td>{unidentified ? <span className="muted">–</span> : <GroupSelect device={d} />}</td>
                       <td className="right">{formatNumber(d.queries)}</td>
                     </tr>
                   );
@@ -412,7 +502,10 @@ export default function Devices() {
         const unidentified = devices.data?.find((d) => d.id === "__UNIDENTIFIED__");
         const total = (devices.data ?? []).reduce((n, d) => n + d.queries, 0);
         return unidentified && unidentified.queries > 0 ? (
-          <UnidentifiedBreakdown pid={pid} range={range} queries={unidentified.queries} total={total} />
+          <>
+            <UnidentifiedBreakdown pid={pid} range={range} queries={unidentified.queries} total={total} />
+            <DetectedDevices pid={pid} range={range} />
+          </>
         ) : null;
       })()}
 

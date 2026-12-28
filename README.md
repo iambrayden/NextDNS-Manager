@@ -96,3 +96,11 @@ Vite serves the UI on port 5173 and proxies `/api` to the backend on port 8000.
 
 - `backend/` is a FastAPI app. It proxies `/api/nextdns/*` to `https://api.nextdns.io` with your API key, relays the live log stream, stores device names in SQLite, and talks to UniFi.
 - `frontend/` is a React + TypeScript app built with Vite and served by the backend.
+
+### Groups
+
+Create groups such as Infrastructure, Phones or Kids on the **Groups** page. Assign devices by hand, or give a group one or more subnets (for example `172.16.15.0/24`) so every device in that range joins it automatically. Groups appear as a pie and stat tiles on the overview, as tags and a filter in logs, and as a column on the Devices page.
+
+### Devices hiding in unidentified traffic
+
+The Devices page lists device types it recognizes in unidentified traffic (Roku, Apple, Samsung TV, Echo, Xbox, Windows PCs and more), based on the domains they look up, with when each was last seen.

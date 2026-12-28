@@ -192,3 +192,12 @@ export interface AppConfig {
   unifiConfigured: boolean;
   unifiSyncMinutes: number;
 }
+
+export interface Group {
+  id: number;
+  name: string;
+  color: number;
+  subnets: string[];
+  position: number;
+  members: { kind: "device" | "ip"; key: string }[];
+}

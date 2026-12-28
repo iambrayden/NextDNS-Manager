@@ -18,6 +18,7 @@ def connect() -> sqlite3.Connection:
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
         _conn = sqlite3.connect(config.DATA_DIR / "manager.db", check_same_thread=False)
         _conn.row_factory = sqlite3.Row
+        _conn.execute("PRAGMA foreign_keys=ON")
         _conn.executescript(
             """
             PRAGMA journal_mode=WAL;
@@ -31,6 +32,19 @@ def connect() -> sqlite3.Connection:
                 name TEXT NOT NULL,
                 source TEXT NOT NULL DEFAULT 'manual',
                 updated_at INTEGER NOT NULL,
+                PRIMARY KEY (kind, key)
+            );
+            CREATE TABLE IF NOT EXISTS groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                color INTEGER NOT NULL DEFAULT 1,
+                subnets TEXT NOT NULL DEFAULT '[]',
+                position INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS group_members (
+                kind TEXT NOT NULL,
+                key TEXT NOT NULL,
+                group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
                 PRIMARY KEY (kind, key)
             );
             """
@@ -104,3 +118,67 @@ def delete_alias(kind: str, key: str) -> bool:
         cur = db.execute("DELETE FROM aliases WHERE kind = ? AND key = ?", (kind, key))
         db.commit()
     return cur.rowcount > 0
+
+
+def list_groups() -> list[dict]:
+    with _lock:
+        db = connect()
+        groups = [dict(r) for r in db.execute("SELECT * FROM groups ORDER BY position, id").fetchall()]
+        members = db.execute("SELECT kind, key, group_id FROM group_members").fetchall()
+    for g in groups:
+        g["subnets"] = json.loads(g["subnets"])
+        g["members"] = [{"kind": m["kind"], "key": m["key"]} for m in members if m["group_id"] == g["id"]]
+    return groups
+
+
+def create_group(name: str, color: int, subnets: list[str]) -> int:
+    with _lock:
+        db = connect()
+        pos = db.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM groups").fetchone()[0]
+        cur = db.execute(
+            "INSERT INTO groups (name, color, subnets, position) VALUES (?, ?, ?, ?)",
+            (name, color, json.dumps(subnets), pos),
+        )
+        db.commit()
+    return cur.lastrowid
+
+
+def update_group(group_id: int, fields: dict) -> bool:
+    sets, values = [], []
+    for key in ("name", "color", "position"):
+        if key in fields:
+            sets.append(f"{key} = ?")
+            values.append(fields[key])
+    if "subnets" in fields:
+        sets.append("subnets = ?")
+        values.append(json.dumps(fields["subnets"]))
+    if not sets:
+        return True
+    with _lock:
+        db = connect()
+        cur = db.execute(f"UPDATE groups SET {', '.join(sets)} WHERE id = ?", (*values, group_id))
+        db.commit()
+    return cur.rowcount > 0
+
+
+def delete_group(group_id: int) -> bool:
+    with _lock:
+        db = connect()
+        db.execute("DELETE FROM group_members WHERE group_id = ?", (group_id,))
+        cur = db.execute("DELETE FROM groups WHERE id = ?", (group_id,))
+        db.commit()
+    return cur.rowcount > 0
+
+
+def set_member(kind: str, key: str, group_id: int | None) -> None:
+    with _lock:
+        db = connect()
+        if group_id is None:
+            db.execute("DELETE FROM group_members WHERE kind = ? AND key = ?", (kind, key))
+        else:
+            db.execute(
+                "INSERT INTO group_members (kind, key, group_id) VALUES (?, ?, ?) "
+                "ON CONFLICT(kind, key) DO UPDATE SET group_id = excluded.group_id",
+                (kind, key, group_id),
+            )
+        db.commit()

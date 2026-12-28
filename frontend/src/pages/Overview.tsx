@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { nd, qs, type Device, type Envelope } from "../api";
 import { BarList, DonutChart, QueriesChart, type SeriesPoint } from "../components/charts";
-import { Card, ErrorBox, Loading, PageHeader, Segmented, formatNumber, formatPercent } from "../components/ui";
+import { Card, ErrorBox, Loading, PageHeader, Segmented, compactNumber, formatNumber, formatPercent } from "../components/ui";
+import { GroupTag } from "../components/groups";
+import { groupColor } from "../groups";
 import { useApp, useAsync } from "../state";
 
 export const RANGES = [
@@ -31,7 +33,7 @@ function countryName(code: string): string {
 
 export default function Overview() {
   const { pid = "" } = useParams();
-  const { deviceName, toast } = useApp();
+  const { deviceName, toast, groups, groupOf } = useApp();
   const [range, setRange] = useState<Range>("-7d");
   const [device, setDevice] = useState("");
 
@@ -85,6 +87,34 @@ export default function Overview() {
       return { time: new Date(t).getTime(), total, blocked };
     });
   }, [data.data]);
+
+  const groupStats = useMemo(() => {
+    const byGroup = new Map<number, { queries: number; devices: number }>();
+    let none = 0;
+    let unidentified = 0;
+    let total = 0;
+    for (const dv of devices.data ?? []) {
+      total += dv.queries;
+      if (dv.id === "__UNIDENTIFIED__") {
+        unidentified += dv.queries;
+        continue;
+      }
+      const g = groupOf(dv);
+      if (g) {
+        const cur = byGroup.get(g.id) ?? { queries: 0, devices: 0 };
+        byGroup.set(g.id, { queries: cur.queries + dv.queries, devices: cur.devices + 1 });
+      } else none += dv.queries;
+    }
+    const rows = groups
+      .map((g) => ({ group: g, ...(byGroup.get(g.id) ?? { queries: 0, devices: 0 }) }))
+      .sort((a, b) => b.queries - a.queries);
+    const slices = [
+      ...rows.map((r) => ({ key: `g${r.group.id}`, label: r.group.name, value: r.queries, color: groupColor(r.group.color) })),
+      { key: "none", label: "No group", value: none, color: "var(--cat-other)" },
+      { key: "unidentified", label: "Unidentified", value: unidentified, color: "var(--axis)" },
+    ];
+    return { rows, slices, total };
+  }, [devices.data, groups, groupOf]);
 
   const listAction = async (list: "denylist" | "allowlist", domain: string) => {
     try {
@@ -143,6 +173,41 @@ export default function Overview() {
               <div className="stat-value">{formatNumber(devices.data?.length ?? 0)}</div>
             </div>
           </div>
+
+          {groups.length > 0 ? (
+            <Card
+              title="Groups"
+              actions={
+                <Link className="btn small" to={`/p/${pid}/groups`}>
+                  Manage groups
+                </Link>
+              }
+            >
+              <div className="group-overview">
+                <DonutChart wide items={groupStats.slices} />
+                <div className="group-tiles">
+                  {groupStats.rows.map((r) => (
+                    <div key={r.group.id} className="group-tile" style={{ borderLeftColor: groupColor(r.group.color) }}>
+                      <div className="stat-label">{r.group.name}</div>
+                      <div className="stat-value">{compactNumber(r.queries)}</div>
+                      <div className="muted small">
+                        {formatPercent(r.queries, groupStats.total)} of queries · {r.devices} device{r.devices === 1 ? "" : "s"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </Card>
+          ) : (
+            <Card>
+              <div className="row gap-s wrap">
+                <span className="muted grow">Sort devices into groups like Infrastructure or Phones to see queries by group here.</span>
+                <Link className="btn small" to={`/p/${pid}/groups`}>
+                  Create groups
+                </Link>
+              </div>
+            </Card>
+          )}
 
           <Card title="Queries over time">
             <QueriesChart data={series} />
@@ -224,7 +289,11 @@ export default function Overview() {
                 total={totals.total}
                 items={(devices.data ?? []).slice(0, 10).map((dv) => ({
                   key: dv.id,
-                  label: deviceName(dv),
+                  label: (
+                    <span className="row gap-s">
+                      {deviceName(dv)} <GroupTag group={groupOf(dv)} />
+                    </span>
+                  ),
                   sub: [dv.model, dv.localIp].filter(Boolean).join(" · "),
                   value: dv.queries,
                 }))}

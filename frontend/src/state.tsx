@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, nd, type Alias, type AppConfig, type Envelope, type Profile, type ProfileSummary } from "./api";
+import { api, nd, type Alias, type AppConfig, type Envelope, type Group, type Profile, type ProfileSummary } from "./api";
+import { buildGroupLookup, type GroupLookup } from "./groups";
 
 interface Toast {
   id: number;
@@ -20,6 +21,9 @@ interface AppState {
   hasAlias: (d?: { id?: string; localIp?: string } | null) => boolean;
   toast: (text: string, kind?: Toast["kind"]) => void;
   toasts: Toast[];
+  groups: Group[];
+  setGroups: (g: Group[]) => void;
+  groupOf: GroupLookup;
 }
 
 const Ctx = createContext<AppState | null>(null);
@@ -30,6 +34,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [profilesError, setProfilesError] = useState<string | null>(null);
   const [aliases, setAliases] = useState<Alias[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
   const nextId = useRef(1);
 
   const toast = useCallback((text: string, kind: Toast["kind"] = "ok") => {
@@ -62,7 +67,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     reloadConfig().catch(() => undefined);
     reloadProfiles();
     reloadAliases().catch(() => undefined);
+    api<{ data: Group[] }>("/api/groups")
+      .then((r) => setGroups(r.data))
+      .catch(() => undefined);
   }, [reloadConfig, reloadProfiles, reloadAliases]);
+
+  const groupOf = useMemo(() => buildGroupLookup(groups), [groups]);
 
   const maps = useMemo(() => {
     const device = new Map<string, string>();
@@ -101,6 +111,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     hasAlias,
     toast,
     toasts,
+    groups,
+    setGroups,
+    groupOf,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
