@@ -88,6 +88,8 @@ export default function Overview() {
     });
   }, [data.data]);
 
+  const namedDevices = useMemo(() => (devices.data ?? []).filter((dv) => dv.id !== "__UNIDENTIFIED__"), [devices.data]);
+
   const groupStats = useMemo(() => {
     const byGroup = new Map<number, { queries: number; devices: number }>();
     let none = 0;
@@ -224,7 +226,7 @@ export default function Overview() {
               />
             </Card>
             <Card title="Devices">
-              <DonutChart items={(devices.data ?? []).map((dv) => ({ key: dv.id, label: deviceName(dv), value: dv.queries }))} />
+              <DonutChart items={namedDevices.map((dv) => ({ key: dv.id, label: deviceName(dv), value: dv.queries }))} />
             </Card>
             <Card title="Protocols">
               <DonutChart items={slices(d?.protocols.data, (r) => r.protocol as string, (r) => r.protocol as string)} />
@@ -286,8 +288,8 @@ export default function Overview() {
             </Card>
             <Card title="Devices">
               <BarList
-                total={totals.total}
-                items={(devices.data ?? []).slice(0, 10).map((dv) => ({
+                total={namedDevices.reduce((n, dv) => n + dv.queries, 0)}
+                items={namedDevices.slice(0, 10).map((dv) => ({
                   key: dv.id,
                   label: (
                     <span className="row gap-s">
