@@ -225,6 +225,23 @@ async def put_note(profile: str, list_name: str, domain: str, body: NoteBody):
     return {"data": db.list_notes(profile, list_name)}
 
 
+class BlockContextBody(BaseModel):
+    reasons: list[str] | None = None
+    blockedAt: str | None = None
+
+
+@app.get("/api/block-context/{profile}", dependencies=protected)
+async def get_block_context(profile: str):
+    return {"data": db.list_block_context(profile)}
+
+
+@app.put("/api/block-context/{profile}/{domain}", dependencies=protected)
+async def put_block_context(profile: str, domain: str, body: BlockContextBody):
+    reasons = None if body.reasons is None else [r.strip()[:200] for r in body.reasons if r.strip()][:10]
+    db.set_block_context(profile, domain.strip().lower(), reasons, body.blockedAt)
+    return {"data": db.list_block_context(profile)}
+
+
 class GroupBody(BaseModel):
     name: str | None = None
     color: int | None = None

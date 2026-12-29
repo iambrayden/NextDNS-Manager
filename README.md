@@ -108,3 +108,5 @@ The Devices page lists device types it recognizes in unidentified traffic (Roku,
 ### Notes on denylist and allowlist entries
 
 Each denylist and allowlist entry can have a note explaining why it is there. Add one when you add the domain, edit it later from the list, or type a reason when you block or allow a domain from the logs or overview. Notes are stored in this app's database (in `/data`), since NextDNS itself has no place for them.
+
+Allowlist entries also show what was blocking the domain (for example a blocklist, a security feature or a parental control category). It is saved when you allow a domain from the logs or overview, and looked up once in your logs for entries that were already on the list.

@@ -49,6 +49,14 @@ def connect() -> sqlite3.Connection:
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (profile, list, domain)
             );
+            CREATE TABLE IF NOT EXISTS block_context (
+                profile TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                reasons TEXT NOT NULL,
+                blocked_at TEXT,
+                checked_at INTEGER NOT NULL,
+                PRIMARY KEY (profile, domain)
+            );
             CREATE TABLE IF NOT EXISTS group_members (
                 kind TEXT NOT NULL,
                 key TEXT NOT NULL,
@@ -215,4 +223,30 @@ def set_note(profile: str, list_name: str, domain: str, note: str) -> None:
             )
         else:
             db.execute("DELETE FROM notes WHERE profile = ? AND list = ? AND domain = ?", (profile, list_name, domain))
+        db.commit()
+
+
+def list_block_context(profile: str) -> dict[str, dict]:
+    with _lock:
+        rows = connect().execute(
+            "SELECT domain, reasons, blocked_at, checked_at FROM block_context WHERE profile = ?", (profile,)
+        ).fetchall()
+    return {
+        r["domain"]: {"reasons": json.loads(r["reasons"]), "blockedAt": r["blocked_at"], "checkedAt": r["checked_at"]}
+        for r in rows
+    }
+
+
+def set_block_context(profile: str, domain: str, reasons: list[str] | None, blocked_at: str | None) -> None:
+    with _lock:
+        db = connect()
+        if reasons is None:
+            db.execute("DELETE FROM block_context WHERE profile = ? AND domain = ?", (profile, domain))
+        else:
+            db.execute(
+                "INSERT INTO block_context (profile, domain, reasons, blocked_at, checked_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(profile, domain) DO UPDATE SET reasons = excluded.reasons, "
+                "blocked_at = excluded.blocked_at, checked_at = excluded.checked_at",
+                (profile, domain, json.dumps(reasons), blocked_at, int(time.time())),
+            )
         db.commit()

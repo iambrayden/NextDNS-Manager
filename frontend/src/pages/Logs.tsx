@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, nd, qs, type Device, type Envelope, type LogEntry } from "../api";
 import { GroupTag } from "../components/groups";
-import { AddToListModal } from "../components/notes";
+import { AddToListModal, type BlockInfo } from "../components/notes";
 import { ConfirmButton, Empty, ErrorBox, Loading, PageHeader, Segmented, StatusBadge, Toggle } from "../components/ui";
 import { useApp, useAsync } from "../state";
 
@@ -135,8 +135,13 @@ export default function Logs() {
     }
   };
 
-  const [pending, setPending] = useState<{ list: "denylist" | "allowlist"; domain: string } | null>(null);
-  const addToList = (list: "denylist" | "allowlist", domain: string) => setPending({ list, domain });
+  const [pending, setPending] = useState<{ list: "denylist" | "allowlist"; domain: string; block?: BlockInfo } | null>(null);
+  const addToList = (list: "denylist" | "allowlist", domain: string, entry?: LogEntry) =>
+    setPending({
+      list,
+      domain,
+      block: entry?.status === "blocked" ? { reasons: (entry.reasons ?? []).map((r) => r.name), blockedAt: entry.timestamp } : undefined,
+    });
 
   const download = async () => {
     try {
@@ -260,7 +265,7 @@ export default function Logs() {
                   </td>
                   <td className="nowrap right">
                     {e.status === "blocked" ? (
-                      <button className="btn tiny ghost" onClick={() => addToList("allowlist", e.domain)}>
+                      <button className="btn tiny ghost" onClick={() => addToList("allowlist", e.domain, e)}>
                         Allow
                       </button>
                     ) : (
@@ -282,7 +287,7 @@ export default function Logs() {
           )}
         </div>
       )}
-      {pending && <AddToListModal pid={pid} list={pending.list} domain={pending.domain} onClose={() => setPending(null)} />}
+      {pending && <AddToListModal pid={pid} list={pending.list} domain={pending.domain} block={pending.block} onClose={() => setPending(null)} />}
     </>
   );
 }

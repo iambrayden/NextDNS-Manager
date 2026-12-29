@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ListEntry } from "../api";
 import { catalogName, type CatalogItem } from "../catalog";
-import { NoteEditor, useNotes, type NoteList } from "./notes";
+import { BlockedBy, NoteEditor, useBlockContext, useNotes, type NoteList } from "./notes";
 import { Empty, Toggle, timeAgo } from "./ui";
 
 type Mutate = (method: string, path: string, body?: Record<string, unknown>, message?: string) => Promise<boolean>;
@@ -30,6 +30,9 @@ export function DomainList({
   const [editing, setEditing] = useState<string | null>(null);
   const { notes, save } = useNotes(notesFor?.pid ?? "", notesFor?.list ?? "denylist");
   const noteOf = (id: string) => (notesFor ? notes[id] : undefined);
+  const showBlocks = notesFor?.list === "allowlist";
+  const entryIds = useMemo(() => entries.map((e) => e.id), [entries]);
+  const { context, forget } = useBlockContext(notesFor?.pid ?? "", showBlocks, entryIds);
 
   const shown = useMemo(() => {
     const f = filter.trim().toLowerCase();
@@ -60,6 +63,7 @@ export function DomainList({
   const remove = async (id: string) => {
     const done = await mutate("DELETE", `${path}/${encodeURIComponent(id)}`, undefined, `${id} removed`);
     if (done && noteOf(id)) await save(id, "");
+    if (done && showBlocks && context[id]) await forget(id);
   };
 
   return (
@@ -103,6 +107,7 @@ export function DomainList({
               )}
               <div className="grow entry-main">
                 <span className="mono truncate">{e.id}</span>
+                {showBlocks && <BlockedBy info={context[e.id]} />}
                 {notesFor && editing === e.id ? (
                   <NoteEditor
                     initial={noteOf(e.id)?.note ?? ""}

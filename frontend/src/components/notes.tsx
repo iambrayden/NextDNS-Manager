@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, nd } from "../api";
+import { api, nd, qs, type Envelope, type LogEntry } from "../api";
 import { useApp } from "../state";
-import { Modal } from "./ui";
+import { Modal, timeAgo } from "./ui";
 
 export type NoteList = "denylist" | "allowlist";
 export type Notes = Record<string, { note: string; updatedAt: number }>;
@@ -37,6 +37,100 @@ export function useNotes(pid: string, list: NoteList) {
   return { notes, save };
 }
 
+export interface BlockInfo {
+  reasons: string[];
+  blockedAt: string | null;
+}
+export type BlockContext = Record<string, BlockInfo & { checkedAt: number }>;
+
+function covers(listed: string, queried: string) {
+  return queried === listed || queried.endsWith(`.${listed}`);
+}
+
+export async function findBlock(pid: string, domain: string): Promise<BlockInfo> {
+  const res = await nd<Envelope<LogEntry[]>>(`profiles/${pid}/logs${qs({ search: domain, status: "blocked", limit: 100 })}`);
+  const hits = res.data.filter((e) => covers(domain, e.domain.toLowerCase().replace(/\.$/, "")));
+  const reasons = [...new Set(hits.flatMap((e) => (e.reasons ?? []).map((r) => r.name)))];
+  return { reasons, blockedAt: hits[0]?.timestamp ?? null };
+}
+
+export async function saveBlock(pid: string, domain: string, info: BlockInfo | null) {
+  return api<{ data: BlockContext }>(`/api/block-context/${pid}/${encodeURIComponent(domain)}`, {
+    method: "PUT",
+    body: info ? { reasons: info.reasons, blockedAt: info.blockedAt } : { reasons: null },
+  });
+}
+
+export function useBlockContext(pid: string, enabled: boolean, domains: string[]) {
+  const [context, setContext] = useState<BlockContext>({});
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    api<{ data: BlockContext }>(`/api/block-context/${pid}`)
+      .then((r) => {
+        if (!live) return;
+        setContext(r.data);
+        setLoaded(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [pid, enabled]);
+
+  const key = domains.join(",");
+  useEffect(() => {
+    if (!enabled || !loaded) return;
+    const missing = domains.filter((d) => !context[d]).slice(0, BACKFILL_LIMIT);
+    if (!missing.length) return;
+    let live = true;
+    (async () => {
+      for (const d of missing) {
+        if (!live) return;
+        try {
+          const info = await findBlock(pid, d);
+          const r = await saveBlock(pid, d, info);
+          if (live) setContext(r.data);
+        } catch {
+          return;
+        }
+      }
+    })();
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pid, enabled, loaded, key]);
+
+  const forget = useCallback(
+    async (domain: string) => {
+      try {
+        setContext((await saveBlock(pid, domain, null)).data);
+      } catch {
+        return;
+      }
+    },
+    [pid],
+  );
+
+  return { context, forget };
+}
+
+const BACKFILL_LIMIT = 30;
+
+export function BlockedBy({ info }: { info?: BlockInfo }) {
+  if (!info) return null;
+  if (!info.reasons.length) return <span className="entry-block muted">No block found in the logs</span>;
+  return (
+    <span className="entry-block">
+      Was blocked by <strong>{info.reasons.join(", ")}</strong>
+      {info.blockedAt && <span className="muted"> · {timeAgo(info.blockedAt)}</span>}
+    </span>
+  );
+}
+
 export function NoteEditor({ initial, onSave, onCancel }: { initial: string; onSave: (note: string) => void; onCancel: () => void }) {
   const [value, setValue] = useState(initial);
   return (
@@ -65,11 +159,35 @@ export function NoteEditor({ initial, onSave, onCancel }: { initial: string; onS
   );
 }
 
-export function AddToListModal({ pid, list, domain, onClose }: { pid: string; list: NoteList; domain: string; onClose: () => void }) {
+export function AddToListModal({
+  pid,
+  list,
+  domain,
+  block,
+  onClose,
+}: {
+  pid: string;
+  list: NoteList;
+  domain: string;
+  block?: BlockInfo;
+  onClose: () => void;
+}) {
   const { toast } = useApp();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [found, setFound] = useState<BlockInfo | undefined>(block);
   const deny = list === "denylist";
+
+  useEffect(() => {
+    if (deny || block) return;
+    let live = true;
+    findBlock(pid, domain)
+      .then((info) => live && setFound(info))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [pid, domain, deny, block]);
 
   const submit = async () => {
     setBusy(true);
@@ -78,6 +196,7 @@ export function AddToListModal({ pid, list, domain, onClose }: { pid: string; li
       if (note.trim()) {
         await api(`/api/notes/${pid}/${list}/${encodeURIComponent(domain)}`, { method: "PUT", body: { note: note.trim() } });
       }
+      if (!deny && found) await saveBlock(pid, domain, found).catch(() => undefined);
       toast(`${domain} added to the ${list}`);
       onClose();
     } catch (e) {
@@ -108,6 +227,11 @@ export function AddToListModal({ pid, list, domain, onClose }: { pid: string; li
           submit();
         }}
       >
+        {!deny && (
+          <div className="pad-bottom">
+            {found ? <BlockedBy info={found} /> : <span className="entry-block muted">Looking up what blocked it…</span>}
+          </div>
+        )}
         <span className="small muted">Reason (optional)</span>
         <input
           autoFocus
