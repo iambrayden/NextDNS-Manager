@@ -104,3 +104,7 @@ Create groups such as Infrastructure, Phones or Kids on the **Groups** page. Ass
 ### Devices hiding in unidentified traffic
 
 The Devices page lists device types it recognizes in unidentified traffic (Roku, Apple, Samsung TV, Echo, Xbox, Windows PCs and more), based on the domains they look up, with when each was last seen.
+
+### Notes on denylist and allowlist entries
+
+Each denylist and allowlist entry can have a note explaining why it is there. Add one when you add the domain, edit it later from the list, or type a reason when you block or allow a domain from the logs or overview. Notes are stored in this app's database (in `/data`), since NextDNS itself has no place for them.

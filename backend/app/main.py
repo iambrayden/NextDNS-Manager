@@ -202,6 +202,29 @@ async def remove_alias(kind: str, key: str):
     return {"data": db.list_aliases()}
 
 
+class NoteBody(BaseModel):
+    note: str = ""
+
+
+def _check_list(list_name: str) -> None:
+    if list_name not in db.NOTE_LISTS:
+        raise HTTPException(status_code=404, detail="Unknown list")
+
+
+@app.get("/api/notes/{profile}/{list_name}", dependencies=protected)
+async def get_notes(profile: str, list_name: str):
+    _check_list(list_name)
+    return {"data": db.list_notes(profile, list_name)}
+
+
+@app.put("/api/notes/{profile}/{list_name}/{domain}", dependencies=protected)
+async def put_note(profile: str, list_name: str, domain: str, body: NoteBody):
+    _check_list(list_name)
+    note = body.note.strip()[:1000]
+    db.set_note(profile, list_name, domain.strip().lower(), note)
+    return {"data": db.list_notes(profile, list_name)}
+
+
 class GroupBody(BaseModel):
     name: str | None = None
     color: int | None = None

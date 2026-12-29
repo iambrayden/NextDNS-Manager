@@ -41,6 +41,14 @@ def connect() -> sqlite3.Connection:
                 subnets TEXT NOT NULL DEFAULT '[]',
                 position INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS notes (
+                profile TEXT NOT NULL,
+                list TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                note TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (profile, list, domain)
+            );
             CREATE TABLE IF NOT EXISTS group_members (
                 kind TEXT NOT NULL,
                 key TEXT NOT NULL,
@@ -181,4 +189,30 @@ def set_member(kind: str, key: str, group_id: int | None) -> None:
                 "ON CONFLICT(kind, key) DO UPDATE SET group_id = excluded.group_id",
                 (kind, key, group_id),
             )
+        db.commit()
+
+
+NOTE_LISTS = ("denylist", "allowlist")
+
+
+def list_notes(profile: str, list_name: str) -> dict[str, dict]:
+    with _lock:
+        rows = connect().execute(
+            "SELECT domain, note, updated_at FROM notes WHERE profile = ? AND list = ?",
+            (profile, list_name),
+        ).fetchall()
+    return {r["domain"]: {"note": r["note"], "updatedAt": r["updated_at"]} for r in rows}
+
+
+def set_note(profile: str, list_name: str, domain: str, note: str) -> None:
+    with _lock:
+        db = connect()
+        if note:
+            db.execute(
+                "INSERT INTO notes (profile, list, domain, note, updated_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(profile, list, domain) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at",
+                (profile, list_name, domain, note, int(time.time())),
+            )
+        else:
+            db.execute("DELETE FROM notes WHERE profile = ? AND list = ? AND domain = ?", (profile, list_name, domain))
         db.commit()

@@ -4,6 +4,7 @@ import { nd, qs, type Device, type Envelope } from "../api";
 import { BarList, DonutChart, QueriesChart, type SeriesPoint } from "../components/charts";
 import { Card, ErrorBox, Loading, PageHeader, Segmented, compactNumber, formatNumber, formatPercent } from "../components/ui";
 import { GroupTag } from "../components/groups";
+import { AddToListModal } from "../components/notes";
 import { groupColor } from "../groups";
 import { useApp, useAsync } from "../state";
 
@@ -49,7 +50,7 @@ function countryName(code: string): string {
 
 export default function Overview() {
   const { pid = "" } = useParams();
-  const { deviceName, toast, groups, groupOf } = useApp();
+  const { deviceName, groups, groupOf } = useApp();
   const [range, setRange] = useState<Range>("-7d");
   const [device, setDevice] = useState("");
 
@@ -134,14 +135,8 @@ export default function Overview() {
     return { rows, slices, total };
   }, [devices.data, groups, groupOf]);
 
-  const listAction = async (list: "denylist" | "allowlist", domain: string) => {
-    try {
-      await nd(`profiles/${pid}/${list}`, { method: "POST", body: { id: domain, active: true } });
-      toast(`${domain} added to the ${list === "denylist" ? "denylist" : "allowlist"}`);
-    } catch (e) {
-      toast((e as Error).message, "error");
-    }
-  };
+  const [pending, setPending] = useState<{ list: "denylist" | "allowlist"; domain: string } | null>(null);
+  const listAction = (list: "denylist" | "allowlist", domain: string) => setPending({ list, domain });
 
   const d = data.data;
   const slices = (rows: Named[] | undefined, label: (r: Named) => string, key: (r: Named) => string) =>
@@ -332,6 +327,7 @@ export default function Overview() {
           </div>
         </div>
       )}
+      {pending && <AddToListModal pid={pid} list={pending.list} domain={pending.domain} onClose={() => setPending(null)} />}
     </>
   );
 }

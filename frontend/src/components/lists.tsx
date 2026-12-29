@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import type { ListEntry } from "../api";
 import { catalogName, type CatalogItem } from "../catalog";
-import { Empty, Toggle } from "./ui";
+import { NoteEditor, useNotes, type NoteList } from "./notes";
+import { Empty, Toggle, timeAgo } from "./ui";
 
 type Mutate = (method: string, path: string, body?: Record<string, unknown>, message?: string) => Promise<boolean>;
 
@@ -12,6 +13,7 @@ export function DomainList({
   placeholder = "example.com",
   noun,
   withActive = true,
+  notesFor,
 }: {
   path: string;
   entries: ListEntry[];
@@ -19,15 +21,21 @@ export function DomainList({
   placeholder?: string;
   noun: string;
   withActive?: boolean;
+  notesFor?: { pid: string; list: NoteList };
 }) {
   const [value, setValue] = useState("");
+  const [reason, setReason] = useState("");
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const { notes, save } = useNotes(notesFor?.pid ?? "", notesFor?.list ?? "denylist");
+  const noteOf = (id: string) => (notesFor ? notes[id] : undefined);
 
   const shown = useMemo(() => {
     const f = filter.trim().toLowerCase();
-    return f ? entries.filter((e) => e.id.toLowerCase().includes(f)) : entries;
-  }, [entries, filter]);
+    if (!f) return entries;
+    return entries.filter((e) => e.id.toLowerCase().includes(f) || (notesFor && notes[e.id]?.note.toLowerCase().includes(f)));
+  }, [entries, filter, notes, notesFor]);
 
   const add = async () => {
     const ids = value
@@ -38,10 +46,20 @@ export function DomainList({
     setBusy(true);
     let ok = true;
     for (const id of ids) {
-      ok = (await mutate("POST", path, withActive ? { id, active: true } : { id })) && ok;
+      const added = await mutate("POST", path, withActive ? { id, active: true } : { id });
+      if (added && notesFor && reason.trim()) await save(id, reason.trim());
+      ok = added && ok;
     }
     setBusy(false);
-    if (ok) setValue("");
+    if (ok) {
+      setValue("");
+      setReason("");
+    }
+  };
+
+  const remove = async (id: string) => {
+    const done = await mutate("DELETE", `${path}/${encodeURIComponent(id)}`, undefined, `${id} removed`);
+    if (done && noteOf(id)) await save(id, "");
   };
 
   return (
@@ -60,11 +78,14 @@ export function DomainList({
           onChange={(e) => setValue(e.target.value)}
           aria-label={`Add ${noun}`}
         />
+        {notesFor && (
+          <input className="grow" placeholder="Reason (optional)" value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} aria-label="Reason" />
+        )}
         <button className="btn primary" disabled={busy || !value.trim()}>
           Add
         </button>
         {entries.length > 8 && (
-          <input type="search" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter" />
+          <input type="search" placeholder={notesFor ? "Filter domains or notes" : "Filter"} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter" />
         )}
       </form>
       {!shown.length ? (
@@ -80,8 +101,30 @@ export function DomainList({
                   onChange={(v) => mutate("PATCH", `${path}/${encodeURIComponent(e.id)}`, { active: v })}
                 />
               )}
-              <span className="mono grow truncate">{e.id}</span>
-              <button className="btn tiny ghost" onClick={() => mutate("DELETE", `${path}/${encodeURIComponent(e.id)}`, undefined, `${e.id} removed`)}>
+              <div className="grow entry-main">
+                <span className="mono truncate">{e.id}</span>
+                {notesFor && editing === e.id ? (
+                  <NoteEditor
+                    initial={noteOf(e.id)?.note ?? ""}
+                    onCancel={() => setEditing(null)}
+                    onSave={async (note) => {
+                      if (await save(e.id, note)) setEditing(null);
+                    }}
+                  />
+                ) : (
+                  noteOf(e.id) && (
+                    <span className="entry-note" title={`Updated ${timeAgo(new Date(noteOf(e.id)!.updatedAt * 1000).toISOString())}`}>
+                      {noteOf(e.id)!.note}
+                    </span>
+                  )
+                )}
+              </div>
+              {notesFor && editing !== e.id && (
+                <button className="btn tiny ghost" onClick={() => setEditing(e.id)}>
+                  {noteOf(e.id) ? "Edit note" : "Add note"}
+                </button>
+              )}
+              <button className="btn tiny ghost" onClick={() => remove(e.id)}>
                 Remove
               </button>
             </li>

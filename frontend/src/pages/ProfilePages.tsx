@@ -213,6 +213,7 @@ export function Parental() {
 
 export function DomainListPage({ list }: { list: "denylist" | "allowlist" }) {
   const deny = list === "denylist";
+  const { pid = "" } = useParams();
   return (
     <WithProfile>
       {(p, { mutate }) => (
@@ -226,7 +227,14 @@ export function DomainListPage({ list }: { list: "denylist" | "allowlist" }) {
             }
           />
           <Card>
-            <DomainList path={list} entries={p[list] ?? []} mutate={mutate} noun="domain" placeholder="example.com (separate several with spaces)" />
+            <DomainList
+              path={list}
+              entries={p[list] ?? []}
+              mutate={mutate}
+              noun="domain"
+              placeholder="example.com (separate several with spaces)"
+              notesFor={{ pid, list }}
+            />
           </Card>
         </>
       )}
